@@ -102,6 +102,7 @@ func NewTenant(id string, name string) *Tenant {
 
 func CreateTenant(id string, name string) (*Tenant, error) {
 	// Attempt to retrieve the tenant from the database, if it does not exist, create a new tenant
+	id = strings.ToUpper(strings.TrimSpace(id))
 	tenant, err := GetDatabaseClient().GetTenant(id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve tenant %s: %v", id, err)
