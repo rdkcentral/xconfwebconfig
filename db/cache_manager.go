@@ -796,13 +796,6 @@ func (cm *CacheManager) writeCacheLog(tenantId string, tableName string, changed
 				notifier.Notify(tenantId, tableName, changedKey, operation)
 			}
 		}
-
-		// Send changed event to a registered observer, if one exists
-		if val := cm.cacheChangeNotifier.Load(); val != nil {
-			if notifier, ok := val.(CacheChangeNotifier); ok {
-				notifier.Notify(tableName, changedKey, operation)
-			}
-		}
 	}()
 }
 

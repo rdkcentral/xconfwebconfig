@@ -94,26 +94,6 @@ func (sd simpleDaoImpl) GetOne(tenantId string, tableName string, rowKey string)
 	return obj, nil
 }
 
-func (sd simpleDaoImpl) Modify(query string, queryParams ...string) error {
-	return GetDatabaseClient().ModifyXconfData(query, queryParams...)
-}
-
-func (sd simpleDaoImpl) Query(query string, queryParams ...string) ([]map[string]interface{}, error) {
-	rows, err := GetDatabaseClient().QueryXconfDataRows(query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-func (sd simpleDaoImpl) NewBatch(batchType int) BatchOperation {
-	return GetDatabaseClient().NewBatch(batchType)
-}
-
-func (sd simpleDaoImpl) ExecuteBatch(batch BatchOperation) error {
-	return GetDatabaseClient().ExecuteBatch(batch)
-}
-
 // SetOne set Xconf record
 func (sd simpleDaoImpl) SetOne(tenantId string, tableName string, rowKey string, value []byte, updatedAt int64) error {
 	tableInfo, err := GetTableInfo(tableName)

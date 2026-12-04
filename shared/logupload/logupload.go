@@ -19,6 +19,7 @@ package logupload
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 

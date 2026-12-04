@@ -107,26 +107,6 @@ func (bw *BatchWrapper) Size() int {
 	return bw.Batch.Size()
 }
 
-type DistributedLockSettings struct {
-	retries      int
-	retryInMsecs int
-}
-
-var distributedLockSettings = DistributedLockSettings{}
-
-// BatchWrapper wraps gocql.Batch to implement BatchOperation interface
-type BatchWrapper struct {
-	*gocql.Batch
-}
-
-func (bw *BatchWrapper) Query(stmt string, args ...interface{}) {
-	bw.Batch.Query(stmt, args...)
-}
-
-func (bw *BatchWrapper) Size() int {
-	return bw.Batch.Size()
-}
-
 func (ca *DefaultCassandraConnection) NewCassandraClient(conf *configuration.Config, testOnly bool) (*CassandraClient, error) {
 	distributedLockSettings.retries = int(conf.GetInt32("xconfwebconfig.xconf.distributed_lock_retries", 0))
 	distributedLockSettings.retryInMsecs = int(conf.GetInt32("xconfwebconfig.xconf.distributed_lock_retry_in_msecs", 200))
@@ -229,17 +209,6 @@ func (ca *DefaultCassandraConnection) NewCassandraClient(conf *configuration.Con
 					tls.TLS_RSA_WITH_AES_128_CBC_SHA,
 				},
 			},
-		}
-		sslServerName := conf.GetString("xconfwebconfig.database.ssl_server_name")
-		if len(sslServerName) > 0 {
-			sslOpts.Config = &tls.Config{
-				ServerName:         sslServerName,
-				InsecureSkipVerify: true,
-				CipherSuites: []uint16{
-					tls.TLS_RSA_WITH_AES_128_CBC_SHA,
-				},
-			}
-			sslOpts.EnableHostVerification = true
 		}
 		cluster.SslOpts = sslOpts
 	}
@@ -357,89 +326,6 @@ func (c *CassandraClient) SetXconfData(tenantId string, tableName string, key st
 	defer func() { <-c.ConcurrentQueries }()
 
 	return c.Query(stmt, tenantId, GetShardId(key), key, value, updatedAt).Exec()
-}
-
-func (c *CassandraClient) QueryXconfDataRows(query string, queryParameters ...string) ([]map[string]interface{}, error) {
-	start := time.Now()
-
-	c.ConcurrentQueries <- true
-	defer func() { <-c.ConcurrentQueries }()
-
-	// Convert string slice to interface slice
-	params := make([]interface{}, len(queryParameters))
-	for i, v := range queryParameters {
-		params[i] = v
-	}
-
-	var resultData []map[string]interface{}
-	iter := c.Query(query, params...).Iter()
-	for {
-		row := make(map[string]interface{})
-		if !iter.MapScan(row) {
-			break
-		}
-		resultData = append(resultData, row)
-	}
-	log.Debug(fmt.Sprintf("CassandraClient.QueryXconfDataRows executed query=%q parameters=%v duration=%s", query, queryParameters, time.Since(start)))
-	return resultData, nil
-}
-
-func (c *CassandraClient) ModifyXconfData(query string, queryParameters ...string) error {
-	start := time.Now()
-
-	c.ConcurrentQueries <- true
-	defer func() { <-c.ConcurrentQueries }()
-
-	// Convert string slice to interface slice
-	params := make([]interface{}, len(queryParameters))
-	for i, v := range queryParameters {
-		params[i] = v
-	}
-
-	if err := c.Query(query, params...).Exec(); err != nil {
-		return err
-	}
-	log.Debug(fmt.Sprintf("CassandraClient.ModifyXconfData executed query=%q parameters=%v duration=%s", query, queryParameters, time.Since(start)))
-	return nil
-}
-
-// NewBatch creates a new batch operation
-func (c *CassandraClient) NewBatch(batchType int) BatchOperation {
-	start := time.Now()
-
-	var gocqlBatchType gocql.BatchType
-	switch batchType {
-	case LoggedBatch:
-		gocqlBatchType = gocql.LoggedBatch
-	case UnloggedBatch:
-		gocqlBatchType = gocql.UnloggedBatch
-	case CounterBatch:
-		gocqlBatchType = gocql.CounterBatch
-	default:
-		gocqlBatchType = gocql.LoggedBatch
-	}
-
-	batch := &BatchWrapper{c.Session.NewBatch(gocqlBatchType)}
-	log.Debug(fmt.Sprintf("CassandraClient.NewBatch created batch_type=%d duration=%s",
-		batchType, time.Since(start)))
-
-	return batch
-}
-
-// ExecuteBatch executes a batch operation
-func (c *CassandraClient) ExecuteBatch(batch BatchOperation) error {
-	start := time.Now()
-
-	c.ConcurrentQueries <- true
-	defer func() { <-c.ConcurrentQueries }()
-
-	batchWrapper := batch.(*BatchWrapper)
-	err := c.Session.ExecuteBatch(batchWrapper.Batch)
-
-	log.Debug(fmt.Sprintf("CassandraClient.ExecuteBatch executed batch_size=%d duration=%s error=%v",
-		batch.Size(), time.Since(start), err))
-
-	return err
 }
 
 // GetXconfData Get one row where return value is JSON data
