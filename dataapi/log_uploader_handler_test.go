@@ -24,9 +24,87 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/rdkcentral/xconfwebconfig/common"
+	xhttp "github.com/rdkcentral/xconfwebconfig/http"
 	"github.com/rdkcentral/xconfwebconfig/shared"
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestSettingsUtilCompletionLog(t *testing.T) {
+	const query = "?model=TCA203&estbMacAddress=08:76:ff:28:8e:50&partnerId=COX"
+	newReq := func(extra string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/loguploader/getSettings/xhome"+query+extra, nil)
+		return mux.SetURLVars(req, map[string]string{common.APPLICATION_TYPE: shared.XHOME})
+	}
+
+	originalLevel := log.GetLevel()
+	log.SetLevel(log.InfoLevel)
+	t.Cleanup(func() { log.SetLevel(originalLevel) })
+
+	originalConfig, originalServer := Xc, xhttp.Ws
+	manager := xhttp.GetSatTokenManager()
+	if manager == nil {
+		xhttp.InitSatTokenManager(nil)
+		manager = xhttp.GetSatTokenManager()
+	}
+	originalTestOnly := manager.TestOnly()
+	manager.SetTestOnly(true)
+	Xc = &XconfConfigs{}
+	t.Cleanup(func() {
+		Xc, xhttp.Ws = originalConfig, originalServer
+		manager.SetTestOnly(originalTestOnly)
+	})
+
+	tests := []struct {
+		name   string
+		status int
+		run    func() int
+	}{
+		{"200 completion", http.StatusOK, func() int {
+			logSettingsRequest(map[string]string{
+				common.ESTB_MAC_ADDRESS: "08:76:ff:28:8e:50",
+				common.MODEL:            "TCA203",
+				common.APPLICATION_TYPE: shared.XHOME,
+				common.PARTNER_ID:       "COX",
+			}, log.Fields{"logUploadRule": log.Fields{"ruleId": "rule-1"}}, http.StatusOK)
+			return http.StatusOK
+		}},
+		{"404 no settings", http.StatusNotFound, func() int {
+			w := httptest.NewRecorder()
+			GetLogUploaderSettingsHandler(xhttp.NewXResponseWriter(w, log.Fields{}), newReq(""))
+			return w.Code
+		}},
+		{"500 early error", http.StatusInternalServerError, func() int {
+			w := httptest.NewRecorder()
+			GetLogUploaderSettingsHandler(w, newReq(""))
+			return w.Code
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hook := logtest.NewGlobal()
+			defer hook.Reset()
+
+			code := tt.run()
+			assert.Equal(t, tt.status, code)
+
+			var events []*log.Entry
+			for _, e := range hook.AllEntries() {
+				if e.Message == "SettingsUtil XCONF_LOG" {
+					events = append(events, e)
+				}
+			}
+			require.Len(t, events, 1)
+			assert.Equal(t, code, events[0].Data["status"])
+			assert.Equal(t, "TCA203", events[0].Data[common.MODEL])
+			assert.Equal(t, shared.XHOME, events[0].Data[common.APPLICATION_TYPE])
+			assert.Equal(t, "COX", events[0].Data[common.PARTNER_ID])
+		})
+	}
+}
 
 // Test GetContextMapAndSettingTypes function
 
