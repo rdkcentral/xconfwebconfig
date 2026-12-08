@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/rdkcentral/xconfwebconfig/common"
 	dcmlogupload "github.com/rdkcentral/xconfwebconfig/dataapi/dcm/logupload"
@@ -118,6 +119,9 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 		status := http.StatusInternalServerError
 		if ok && xw.Status() != 0 {
 			status = xw.Status()
+		}
+		if len(settingTypes) > 0 {
+			fields[common.SETTING_TYPE] = strings.Join(settingTypes, ",")
 		}
 		logSettingsRequest(contextMap, fields, status)
 	}()
@@ -225,11 +229,8 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 func logSettingsRequest(context map[string]string, fields log.Fields, status int) {
 	eventFields := common.CopyLogFields(fields)
 	eventFields["status"] = status
-	for _, key := range []string{
-		common.ESTB_MAC_ADDRESS, common.ESTB_IP, common.MODEL, common.FIRMWARE_VERSION,
-		common.ENV, common.APPLICATION_TYPE, common.TENANT_ID, common.PARTNER_ID, common.CHECK_NOW,
-	} {
-		if value := context[key]; value != "" {
+	for key, value := range context {
+		if value != "" {
 			eventFields[key] = value
 		}
 	}

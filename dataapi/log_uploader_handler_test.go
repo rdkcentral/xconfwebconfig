@@ -33,7 +33,7 @@ import (
 )
 
 func TestSettingsUtilCompletionLog(t *testing.T) {
-	const query = "?model=TCA203&estbMacAddress=08:76:ff:28:8e:50&partnerId=COX"
+	const query = "?model=TCA203&estbMacAddress=08:76:ff:28:8e:50&partnerId=COX&extraParam=abc"
 	newReq := func(extra string) *http.Request {
 		req := httptest.NewRequest(http.MethodGet, "/loguploader/getSettings/xhome"+query+extra, nil)
 		return mux.SetURLVars(req, map[string]string{common.APPLICATION_TYPE: shared.XHOME})
@@ -68,6 +68,7 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 				common.MODEL:            "TCA203",
 				common.APPLICATION_TYPE: shared.XHOME,
 				common.PARTNER_ID:       "COX",
+				"extraParam":            "abc",
 			}, log.Fields{"logUploadRule": log.Fields{"ruleId": "rule-1"}}, http.StatusOK)
 			return http.StatusOK
 		}},
@@ -102,6 +103,7 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 			assert.Equal(t, "TCA203", events[0].Data[common.MODEL])
 			assert.Equal(t, shared.XHOME, events[0].Data[common.APPLICATION_TYPE])
 			assert.Equal(t, "COX", events[0].Data[common.PARTNER_ID])
+			assert.Equal(t, "abc", events[0].Data["extraParam"])
 		})
 	}
 }
