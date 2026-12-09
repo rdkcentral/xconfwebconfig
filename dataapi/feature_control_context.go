@@ -520,7 +520,7 @@ func NormalizeFeatureControlContext(ws *xhttp.XconfServer, r *http.Request, cont
 }
 
 // AddFeatureControlContext ..
-func AddFeatureControlContext(ws *xhttp.XconfServer, r *http.Request, contextMap map[string]string, configSetHash string, vargs ...log.Fields) (*PodData, []string, *AccountServiceData) {
+func AddFeatureControlContext(ws *xhttp.XconfServer, r *http.Request, contextMap map[string]string, configSetHash string, vargs ...log.Fields) (*PodData, []string, *AccountServiceData, error) {
 	var fields log.Fields
 	var podData *PodData
 	var td *AccountServiceData
@@ -542,7 +542,7 @@ func AddFeatureControlContext(ws *xhttp.XconfServer, r *http.Request, contextMap
 	}
 	if err != nil {
 		log.WithFields(log.Fields{"error": err}).Error("Error getting sat token from SatService")
-		return podData, nil, td
+		return podData, nil, td, err
 	}
 	satToken := localToken.Token
 
@@ -610,7 +610,7 @@ func AddFeatureControlContext(ws *xhttp.XconfServer, r *http.Request, contextMap
 	CompareTaggingSources(contextMap, tags, ftTags, fields)
 	log.Debug(fmt.Sprintf("AddFeatureControlContext ... end contextMap %v", contextMap))
 	tags = append(tags, ftTags...)
-	return podData, tags, td
+	return podData, tags, td, nil
 }
 
 func usePartnerRoute(contextMap map[string]string) bool {
