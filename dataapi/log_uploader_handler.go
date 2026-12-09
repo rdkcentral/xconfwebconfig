@@ -227,11 +227,20 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 }
 
 func logSettingsRequest(context map[string]string, fields log.Fields, status int) {
-	eventFields := common.CopyLogFields(fields)
-	eventFields["status"] = status
+	eventFields := log.Fields{}
+	// Client-supplied params must never override server-generated fields
 	for key, value := range context {
 		if value != "" {
 			eventFields[key] = value
+		}
+	}
+	common.UpdateLogFields(eventFields, fields)
+	eventFields["status"] = status
+	for _, key := range []string{"logUploadRule", "vodRule"} {
+		if rule, ok := fields[key]; ok {
+			eventFields[key] = rule
+		} else {
+			delete(eventFields, key)
 		}
 	}
 	log.WithFields(common.FilterLogFields(eventFields)).Info("SettingsUtil XCONF_LOG")

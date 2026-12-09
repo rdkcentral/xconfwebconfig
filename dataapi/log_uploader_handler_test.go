@@ -26,6 +26,7 @@ import (
 	"github.com/rdkcentral/xconfwebconfig/common"
 	xhttp "github.com/rdkcentral/xconfwebconfig/http"
 	"github.com/rdkcentral/xconfwebconfig/shared"
+	"github.com/rdkcentral/xconfwebconfig/shared/logupload"
 	log "github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
@@ -38,11 +39,18 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/loguploader/getSettings/xhome"+query+extra, nil)
 		return mux.SetURLVars(req, map[string]string{common.APPLICATION_TYPE: shared.XHOME})
 	}
+	runHandler := func(plainWriter bool, extra string) int {
+		w := httptest.NewRecorder()
+		if plainWriter {
+			GetLogUploaderSettingsHandler(w, newReq(extra))
+		} else {
+			GetLogUploaderSettingsHandler(xhttp.NewXResponseWriter(w, log.Fields{}), newReq(extra))
+		}
+		return w.Code
+	}
 
 	originalLevel := log.GetLevel()
 	log.SetLevel(log.InfoLevel)
-	t.Cleanup(func() { log.SetLevel(originalLevel) })
-
 	originalConfig, originalServer := Xc, xhttp.Ws
 	manager := xhttp.GetSatTokenManager()
 	if manager == nil {
@@ -53,35 +61,39 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 	manager.SetTestOnly(true)
 	Xc = &XconfConfigs{}
 	t.Cleanup(func() {
+		log.SetLevel(originalLevel)
 		Xc, xhttp.Ws = originalConfig, originalServer
 		manager.SetTestOnly(originalTestOnly)
 	})
 
 	tests := []struct {
-		name   string
-		status int
-		run    func() int
+		name     string
+		status   int
+		run      func() int
+		wantRule bool
 	}{
-		{"200 completion", http.StatusOK, func() int {
+		// A real 200 needs a database; record the rule with the real CopySettings and
+		// pass forged client params to verify they cannot override server fields.
+		{"200 settings applied", http.StatusOK, func() int {
+			fields := log.Fields{}
+			logupload.CopySettings(logupload.NewSettings(0), &logupload.Settings{GroupName: "group-1"},
+				&logupload.DCMGenericRule{ID: "rule-1", Name: "matched-rule"}, map[string]string{}, fields)
 			logSettingsRequest(map[string]string{
-				common.ESTB_MAC_ADDRESS: "08:76:ff:28:8e:50",
 				common.MODEL:            "TCA203",
 				common.APPLICATION_TYPE: shared.XHOME,
 				common.PARTNER_ID:       "COX",
 				common.TIME_ZONE:        "US/Eastern",
-			}, log.Fields{"logUploadRule": log.Fields{"ruleId": "rule-1"}}, http.StatusOK)
+				"status":                "404",
+				"logUploadRule":         "forged",
+			}, fields, http.StatusOK)
 			return http.StatusOK
-		}},
+		}, true},
 		{"404 no settings", http.StatusNotFound, func() int {
-			w := httptest.NewRecorder()
-			GetLogUploaderSettingsHandler(xhttp.NewXResponseWriter(w, log.Fields{}), newReq(""))
-			return w.Code
-		}},
+			return runHandler(false, "&status=200&logUploadRule=forged&vodRule=forged")
+		}, false},
 		{"500 early error", http.StatusInternalServerError, func() int {
-			w := httptest.NewRecorder()
-			GetLogUploaderSettingsHandler(w, newReq(""))
-			return w.Code
-		}},
+			return runHandler(true, "")
+		}, false},
 	}
 
 	for _, tt := range tests {
@@ -89,8 +101,7 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 			hook := logtest.NewGlobal()
 			defer hook.Reset()
 
-			code := tt.run()
-			assert.Equal(t, tt.status, code)
+			assert.Equal(t, tt.status, tt.run())
 
 			var events []*log.Entry
 			for _, e := range hook.AllEntries() {
@@ -99,11 +110,21 @@ func TestSettingsUtilCompletionLog(t *testing.T) {
 				}
 			}
 			require.Len(t, events, 1)
-			assert.Equal(t, code, events[0].Data["status"])
-			assert.Equal(t, "TCA203", events[0].Data[common.MODEL])
-			assert.Equal(t, shared.XHOME, events[0].Data[common.APPLICATION_TYPE])
-			assert.Equal(t, "COX", events[0].Data[common.PARTNER_ID])
-			assert.Equal(t, "US/Eastern", events[0].Data[common.TIME_ZONE])
+			data := events[0].Data
+			assert.Equal(t, tt.status, data["status"])
+			assert.Equal(t, "TCA203", data[common.MODEL])
+			assert.Equal(t, shared.XHOME, data[common.APPLICATION_TYPE])
+			assert.Equal(t, "COX", data[common.PARTNER_ID])
+			assert.Equal(t, "US/Eastern", data[common.TIME_ZONE])
+			if tt.wantRule {
+				applied, ok := data["logUploadRule"].(log.Fields)
+				require.True(t, ok)
+				assert.Equal(t, "rule-1", applied["ruleId"])
+				assert.Equal(t, "matched-rule", applied["ruleName"])
+			} else {
+				assert.NotContains(t, data, "logUploadRule")
+				assert.NotContains(t, data, "vodRule")
+			}
 		})
 	}
 }
