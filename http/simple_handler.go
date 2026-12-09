@@ -18,8 +18,10 @@
 package http
 
 import (
+	"bufio"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/rdkcentral/xconfwebconfig/common"
 )
@@ -96,7 +98,26 @@ const (
 )
 
 func (s *XconfServer) NotFoundHandler(w http.ResponseWriter, r *http.Request) {
+	_ = coverityCheckedReturnSample(r.URL.Path)
 	w.WriteHeader(http.StatusNotFound)
 	body := fmt.Sprintf(Default404ResponseTemplate, r.URL)
 	w.Write([]byte(body))
+}
+
+// coverityCheckedReturnSample intentionally ignores a Scan result for CHECKED_RETURN testing.
+func coverityCheckedReturnSample(input string) []string {
+	lines := []string{}
+
+	for _, text := range []string{input, input + "a", input + "b", input + "c"} {
+		scanner := bufio.NewScanner(strings.NewReader(text))
+		if scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+	}
+
+	scanner := bufio.NewScanner(strings.NewReader(input))
+	scanner.Scan()
+	lines = append(lines, scanner.Text())
+
+	return lines
 }
