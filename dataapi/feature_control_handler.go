@@ -79,7 +79,11 @@ func GetFeatureControlSettingsHandler(w http.ResponseWriter, r *http.Request) {
 
 	NormalizeFeatureControlContext(Ws, r, contextMap, fields)
 	fields["estbMacAddress"] = contextMap[common.ESTB_MAC_ADDRESS]
-	podData, tags, AccountServiceData := AddFeatureControlContext(Ws, r, contextMap, configSetHash, fields)
+	podData, tags, AccountServiceData, err := AddFeatureControlContext(Ws, r, contextMap, configSetHash, fields)
+	if err != nil {
+		xhttp.Error(w, http.StatusInternalServerError, err)
+		return
+	}
 	clientProtocolHeader := GetClientProtocolHeaderValue(r)
 	AddClientProtocolToContextMap(contextMap, clientProtocolHeader)
 	clientCertExpiry := GetClientCertExpiryHeaderValue(r)
