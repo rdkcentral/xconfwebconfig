@@ -24,9 +24,110 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/rdkcentral/xconfwebconfig/common"
+	xhttp "github.com/rdkcentral/xconfwebconfig/http"
 	"github.com/rdkcentral/xconfwebconfig/shared"
+	"github.com/rdkcentral/xconfwebconfig/shared/logupload"
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestSettingsUtilCompletionLog(t *testing.T) {
+	const query = "?model=TCA203&estbMacAddress=08:76:ff:28:8e:50&partnerId=COX&timezone=US/Eastern"
+	newReq := func(extra string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/loguploader/getSettings/xhome"+query+extra, nil)
+		return mux.SetURLVars(req, map[string]string{common.APPLICATION_TYPE: shared.XHOME})
+	}
+	runHandler := func(plainWriter bool, extra string) int {
+		w := httptest.NewRecorder()
+		if plainWriter {
+			GetLogUploaderSettingsHandler(w, newReq(extra))
+		} else {
+			GetLogUploaderSettingsHandler(xhttp.NewXResponseWriter(w, log.Fields{}), newReq(extra))
+		}
+		return w.Code
+	}
+
+	originalLevel := log.GetLevel()
+	log.SetLevel(log.InfoLevel)
+	originalConfig, originalServer := Xc, xhttp.Ws
+	manager := xhttp.GetSatTokenManager()
+	if manager == nil {
+		xhttp.InitSatTokenManager(nil)
+		manager = xhttp.GetSatTokenManager()
+	}
+	originalTestOnly := manager.TestOnly()
+	manager.SetTestOnly(true)
+	Xc = &XconfConfigs{}
+	t.Cleanup(func() {
+		log.SetLevel(originalLevel)
+		Xc, xhttp.Ws = originalConfig, originalServer
+		manager.SetTestOnly(originalTestOnly)
+	})
+
+	tests := []struct {
+		name     string
+		status   int
+		run      func() int
+		wantRule bool
+	}{
+		// A real 200 needs a database; record the rule with the real CopySettings and
+		// pass forged client params to verify they cannot override server fields.
+		{"200 settings applied", http.StatusOK, func() int {
+			fields := log.Fields{}
+			logupload.CopySettings(logupload.NewSettings(0), &logupload.Settings{GroupName: "group-1"},
+				&logupload.DCMGenericRule{ID: "rule-1", Name: "matched-rule"}, map[string]string{}, fields)
+			logSettingsRequest(map[string]string{
+				common.MODEL:            "TCA203",
+				common.APPLICATION_TYPE: shared.XHOME,
+				common.PARTNER_ID:       "COX",
+				common.TIME_ZONE:        "US/Eastern",
+				"status":                "404",
+				"logUploadRule":         "forged",
+			}, fields, http.StatusOK)
+			return http.StatusOK
+		}, true},
+		{"404 no settings", http.StatusNotFound, func() int {
+			return runHandler(false, "&status=200&logUploadRule=forged&vodRule=forged")
+		}, false},
+		{"500 early error", http.StatusInternalServerError, func() int {
+			return runHandler(true, "")
+		}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hook := logtest.NewGlobal()
+			defer hook.Reset()
+
+			assert.Equal(t, tt.status, tt.run())
+
+			var events []*log.Entry
+			for _, e := range hook.AllEntries() {
+				if e.Message == "SettingsUtil XCONF_LOG" {
+					events = append(events, e)
+				}
+			}
+			require.Len(t, events, 1)
+			data := events[0].Data
+			assert.Equal(t, tt.status, data["status"])
+			assert.Equal(t, "TCA203", data[common.MODEL])
+			assert.Equal(t, shared.XHOME, data[common.APPLICATION_TYPE])
+			assert.Equal(t, "COX", data[common.PARTNER_ID])
+			assert.Equal(t, "US/Eastern", data[common.TIME_ZONE])
+			if tt.wantRule {
+				applied, ok := data["logUploadRule"].(log.Fields)
+				require.True(t, ok)
+				assert.Equal(t, "rule-1", applied["ruleId"])
+				assert.Equal(t, "matched-rule", applied["ruleName"])
+			} else {
+				assert.NotContains(t, data, "logUploadRule")
+				assert.NotContains(t, data, "vodRule")
+			}
+		})
+	}
+}
 
 // Test GetContextMapAndSettingTypes function
 
