@@ -483,6 +483,7 @@ func AddFeatureControlContextFromAccountService(ws *xhttp.XconfServer, contextMa
 				contextMap[common.ACCOUNT_HASH] = util.CalculateHash(accountServiceObject.DeviceData.ServiceAccountUri)
 			}
 		}
+		_, err = accountServiceConnector.GetAccountData(contextMap[common.ACCOUNT_ID], satToken, fields)
 
 		if Xc.RfcReturnCountryCode {
 			// query for account data to get country code only if accountId is not empty or unknown

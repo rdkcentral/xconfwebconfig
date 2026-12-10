@@ -129,6 +129,24 @@ func (c *DefaultAccountService) GetAccountData(serviceAccountId string, token st
 	return account, nil
 }
 
+func (c *DefaultAccountService) GetAccountProducts(serviceAccountId string, token string, fields log.Fields) (Account, error) {
+	url := fmt.Sprintf(c.getAccountPath, c.AccountServiceHost(), url.PathEscape(serviceAccountId))
+	headers := map[string]string{
+		common.HeaderAuthorization: fmt.Sprintf("Bearer %s", token),
+		common.HeaderUserAgent:     common.HeaderXconfDataService,
+	}
+	var account Account
+	rbytes, err := c.DoWithRetries("GET", url, headers, nil, fields, accountServiceName)
+	if err != nil {
+		return account, err
+	}
+	err = json.Unmarshal(rbytes, &account)
+	if err != nil {
+		return account, err
+	}
+	return account, nil
+}
+
 func (c *DefaultAccountService) GetDevices(macKey string, macValue string, token string, fields log.Fields) (AccountServiceDevices, error) {
 	url := fmt.Sprintf(c.getDevicesPath, c.AccountServiceHost(), url.QueryEscape(macKey), url.QueryEscape(macValue))
 	headers := map[string]string{
