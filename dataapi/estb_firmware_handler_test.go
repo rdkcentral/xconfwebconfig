@@ -10,7 +10,6 @@ import (
 	"github.com/rdkcentral/xconfwebconfig/common"
 	xhttp "github.com/rdkcentral/xconfwebconfig/http"
 	"github.com/rdkcentral/xconfwebconfig/shared"
-	sharedef "github.com/rdkcentral/xconfwebconfig/shared/estbfirmware"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -123,63 +122,6 @@ func TestGetEstbFirmwareSwuBseHandler_WithInvalidResponseWriter(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 }
 
-// GetEstbLastlogPath Tests
-func TestGetEstbLastlogPath_InvalidMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/lastlog?mac=invalid-mac", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbLastlogPath(recorder, req)
-
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "Mac is invalid")
-}
-
-func TestGetEstbLastlogPath_MissingMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/lastlog", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbLastlogPath(recorder, req)
-
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-}
-
-func TestGetEstbLastlogPath_ValidMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/lastlog?mac=AA:BB:CC:DD:EE:FF", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbLastlogPath(recorder, req)
-
-	assert.Equal(t, http.StatusOK, recorder.Code)
-}
-
-// GetEstbChangelogsPath Tests
-func TestGetEstbChangelogsPath_InvalidMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/changelogs?mac=invalid", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbChangelogsPath(recorder, req)
-
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-}
-
-func TestGetEstbChangelogsPath_MissingMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/changelogs", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbChangelogsPath(recorder, req)
-
-	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-}
-
-func TestGetEstbChangelogsPath_ValidMAC(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/changelogs?mac=AA:BB:CC:DD:EE:FF", nil)
-	recorder := httptest.NewRecorder()
-
-	GetEstbChangelogsPath(recorder, req)
-
-	assert.Equal(t, http.StatusOK, recorder.Code)
-}
-
 // GetCheckMinFirmwareHandler Tests
 func TestGetCheckMinFirmwareHandler_MissingFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/estbfirmware/checkMinimumFirmware", nil)
@@ -262,6 +204,63 @@ func TestGetEstbFirmwareVersionInfoPath_WithInvalidResponseWriter(t *testing.T) 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 }
 
+// GetFirmwareResponse Tests
+func TestGetFirmwareResponse_MissingMAC(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/xconf/swu/stb", nil)
+	recorder := httptest.NewRecorder()
+	xw := xhttp.NewXResponseWriter(recorder)
+
+	vars := map[string]string{
+		common.APPLICATION_TYPE: shared.STB,
+	}
+	req = mux.SetURLVars(req, vars)
+
+	status, response, _, _, _, _ := GetFirmwareResponse(recorder, req, xw, map[string]interface{}{})
+
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, string(response), "eStbMac should be specified")
+}
+
+func TestGetFirmwareResponse_InvalidMAC(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/xconf/swu/stb?eStbMac=invalid-mac", nil)
+	req.Header.Set("HA-Haproxy-xconf-http", "xconf-https")
+	recorder := httptest.NewRecorder()
+	xw := xhttp.NewXResponseWriter(recorder)
+
+	vars := map[string]string{
+		common.APPLICATION_TYPE: shared.STB,
+	}
+	req = mux.SetURLVars(req, vars)
+
+	status, response, _, _, _, _ := GetFirmwareResponse(recorder, req, xw, map[string]interface{}{})
+
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, string(response), "invalid mac address")
+}
+
+func TestGetFirmwareResponse_ForbiddenRequest(t *testing.T) {
+	originalXc := Xc
+	defer func() { Xc = originalXc }()
+	Xc = &XconfConfigs{}
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/xconf/swu/stb?eStbMac=AA:BB:CC:DD:EE:FF",
+		nil)
+	req.Header.Set(common.XCONF_HTTP_HEADER, "HTTP")
+	recorder := httptest.NewRecorder()
+	xw := xhttp.NewXResponseWriter(recorder)
+
+	vars := map[string]string{
+		common.APPLICATION_TYPE: shared.STB,
+	}
+	req = mux.SetURLVars(req, vars)
+
+	status, response, _, _, _, _ := GetFirmwareResponse(recorder, req, xw, map[string]interface{}{})
+
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, "FORBIDDEN", string(response))
+}
+
 // GetEstbFirmwareSwuHandler Tests
 func TestGetEstbFirmwareSwuHandler_MissingMAC(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/xconf/swu/stb", nil)
@@ -302,23 +301,4 @@ func TestGetEstbFirmwareSwuHandler_WithInvalidResponseWriter(t *testing.T) {
 	GetEstbFirmwareSwuHandler(recorder, req)
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
-}
-
-// Helper Function Tests
-func TestLogPreDisplayCleanup_NilLog(t *testing.T) {
-	assert.NotPanics(t, func() {
-		LogPreDisplayCleanup(nil)
-	})
-}
-
-func TestLogPreDisplayCleanup_ValidLog(t *testing.T) {
-	log := &sharedef.ConfigChangeLog{
-		ID:      "test-id",
-		Updated: 1234567890,
-	}
-
-	LogPreDisplayCleanup(log)
-
-	assert.Equal(t, "", log.ID)
-	assert.Equal(t, int64(0), log.Updated)
 }

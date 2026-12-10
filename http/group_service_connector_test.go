@@ -288,6 +288,75 @@ func TestDefaultGroupService_GetFeatureTagsHashedItems_ServerError(t *testing.T)
 	assert.Error(t, err)
 }
 
+// Test GetSecurityTokenInfo function with mocked HTTP responses
+func TestDefaultGroupService_GetSecurityTokenInfo_Success(t *testing.T) {
+	// Create mock service with test security token data
+	mockService := &MockGroupServiceConnector{
+		host: "https://test-group-service.example.com",
+		hashedItems: map[string]string{
+			"token":      "abc123token", // Mock token for testing purposes only - not a real credential
+			"expires_at": "2025-12-31",
+			"scope":      "read",
+		},
+	}
+
+	fields := log.Fields{"security_test": "value"}
+
+	result, err := mockService.GetSecurityTokenInfo("security-123", fields)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, result)
+	assert.Equal(t, 3, len(result))
+	assert.Equal(t, "abc123token", result["token"])
+	assert.Equal(t, "2025-12-31", result["expires_at"])
+	assert.Equal(t, "read", result["scope"])
+}
+
+func TestDefaultGroupService_GetSecurityTokenInfo_InvalidIdentifier(t *testing.T) {
+	// Create mock service with empty data for invalid identifier
+	mockService := &MockGroupServiceConnector{
+		host:        "https://test-group-service.example.com",
+		hashedItems: map[string]string{},
+	}
+
+	fields := log.Fields{"test": "value"}
+
+	result, err := mockService.GetSecurityTokenInfo("invalid-id", fields)
+
+	assert.NoError(t, err)
+	assert.Equal(t, 0, len(result))
+}
+
+func TestDefaultGroupService_GetSecurityTokenInfo_MultipleFields(t *testing.T) {
+	// Create mock service with comprehensive security token info
+	mockService := &MockGroupServiceConnector{
+		host: "https://test-group-service.example.com",
+		hashedItems: map[string]string{
+			"access_token":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", // Mock JWT token for testing only - not a real credential
+			"refresh_token": "refresh_abc123",                       // Mock refresh token for testing only - not a real credential
+			"token_type":    "Bearer",
+			"expires_in":    "3600",
+			"scope":         "read write",
+			"client_id":     "client-456",
+			"issued_at":     "2024-11-12T10:00:00Z",
+		},
+	}
+
+	fields := log.Fields{"comprehensive_test": "value"}
+
+	result, err := mockService.GetSecurityTokenInfo("comprehensive-token", fields)
+
+	assert.NoError(t, err)
+	assert.Equal(t, 7, len(result))
+	assert.Equal(t, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", result["access_token"])
+	assert.Equal(t, "refresh_abc123", result["refresh_token"])
+	assert.Equal(t, "Bearer", result["token_type"])
+	assert.Equal(t, "3600", result["expires_in"])
+	assert.Equal(t, "read write", result["scope"])
+	assert.Equal(t, "client-456", result["client_id"])
+	assert.Equal(t, "2024-11-12T10:00:00Z", result["issued_at"])
+}
+
 // Test CreateListFromGroupServiceProto function (non-HTTP, direct testing)
 func TestDefaultGroupService_CreateListFromGroupServiceProto_AllTrue(t *testing.T) {
 	service := &DefaultGroupService{
@@ -360,6 +429,25 @@ func TestDefaultGroupService_CreateListFromGroupServiceProto_NoPrefix(t *testing
 	assert.Contains(t, result, "StormReadyFw")
 	assert.Contains(t, result, "Wanfailover")
 	assert.NotContains(t, result, "Gwfailover")
+}
+
+func TestDefaultGroupService_GetAccountProductsData_UsesAccountIDInPath(t *testing.T) {
+	gotPath := ""
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte{})
+	}))
+	defer mockServer.Close()
+	service := &DefaultGroupService{
+		HttpClient:                    NewHttpClient(configuration.ParseString(""), "group_service", nil),
+		host:                          mockServer.URL,
+		getAccountProductsUrlTemplate: "%s/account/products/%s",
+	}
+	_, err := service.GetAccountProductsData("acct/../123?x=y", log.Fields{"test": "path_escape_regression"})
+
+	assert.NoError(t, err)
+	assert.Equal(t, "/account/products/acct/../123", gotPath)
 }
 
 // Test GetCpeGroups function with mocked HTTP responses
