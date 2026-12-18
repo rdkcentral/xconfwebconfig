@@ -232,8 +232,8 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 			responseFields["GroupName"] = settingsResponse.GroupName
 			responseFields["CheckOnReboot"] = settingsResponse.CheckOnReboot
 			responseFields["TimeZoneMode"] = settingsResponse.TimeZoneMode
-			responseFields["LogUploadSchedule"] = settingsResponse.ScheduleCron
-			responseFields["LogUploadDuration"] = settingsResponse.ScheduleDurationMinutes
+			responseFields["LogUploadSchedule"] = settingsResponse.LusScheduleCron
+			responseFields["LogUploadDuration"] = settingsResponse.LusScheduleDurationMinutes
 			telemetryProfilesCount := 0
 			if settingsResponse.TelemetryProfile != nil {
 				telemetryProfilesCount = len(settingsResponse.TelemetryProfile.TelemetryProfile)
