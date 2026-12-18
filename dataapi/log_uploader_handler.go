@@ -110,6 +110,7 @@ func GetContextMapAndSettingTypes(r *http.Request) (map[string]string, []string)
 func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2Settings bool) {
 	// ==== log pre-processing ====
 	fields := log.Fields{}
+	responseFields := log.Fields{}
 	contextMap, settingTypes := GetContextMapAndSettingTypes(r)
 	xw, ok := w.(*xhttp.XResponseWriter)
 	if ok {
@@ -123,7 +124,7 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 		if len(settingTypes) > 0 {
 			fields[common.SETTING_TYPE] = strings.Join(settingTypes, ",")
 		}
-		logSettingsRequest(contextMap, fields, status)
+		logSettingsRequest(contextMap, fields, responseFields, status)
 	}()
 	if !ok {
 		xhttp.Error(w, http.StatusInternalServerError, common.NotOK)
@@ -220,13 +221,23 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 			}
 			LogResultSettings(contextMap[common.TENANT_ID], result, telemetryRule, settingRules, fields)
 			settingsResponse := logupload.CreateSettingsResponseObject(result)
+			responseFields["GroupName"] = settingsResponse.GroupName
+			responseFields["CheckOnReboot"] = settingsResponse.CheckOnReboot
+			responseFields["TimeZoneMode"] = settingsResponse.TimeZoneMode
+			responseFields["LogUploadSchedule"] = settingsResponse.ScheduleCron
+			responseFields["LogUploadDuration"] = settingsResponse.ScheduleDurationMinutes
+			telemetryProfilesCount := 0
+			if settingsResponse.TelemetryProfile != nil {
+				telemetryProfilesCount = len(settingsResponse.TelemetryProfile.TelemetryProfile)
+			}
+			responseFields["TelemetryProfilesCount"] = telemetryProfilesCount
 			response, _ := util.JSONMarshal(settingsResponse)
 			xhttp.WriteXconfResponse(w, 200, response)
 		}
 	}
 }
 
-func logSettingsRequest(context map[string]string, fields log.Fields, status int) {
+func logSettingsRequest(context map[string]string, fields, responseFields log.Fields, status int) {
 	eventFields := log.Fields{}
 	// Client-supplied params must never override server-generated fields
 	for key, value := range context {
@@ -235,6 +246,9 @@ func logSettingsRequest(context map[string]string, fields log.Fields, status int
 		}
 	}
 	common.UpdateLogFields(eventFields, fields)
+	if status < http.StatusBadRequest {
+		common.UpdateLogFields(eventFields, responseFields)
+	}
 	eventFields["status"] = status
 	for _, key := range []string{"logUploadRule", "vodRule"} {
 		if rule, ok := fields[key]; ok {
@@ -243,5 +257,5 @@ func logSettingsRequest(context map[string]string, fields log.Fields, status int
 			delete(eventFields, key)
 		}
 	}
-	log.WithFields(common.FilterLogFields(eventFields)).Info("SettingsUtil XCONF_LOG")
+	log.WithFields(common.FilterLogFields(eventFields)).Info("DCMSettings")
 }
