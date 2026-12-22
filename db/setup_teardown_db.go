@@ -20,15 +20,60 @@ package db
 // Functions here are used to setup() and teardown() tables for unit test
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	testSchemaMaxRetries = 3
 )
+
+// The production schema is the single source of truth for test tables.
+//
+//go:embed db_create_tables_xconf.cql
+var xconfSchemaCql string
+
+// Captures the table name and everything after it up to the terminating semicolon.
+// Only statements at the start of a line match, so commented-out CREATE TABLE lines are skipped.
+var createTableRe = regexp.MustCompile(`(?ism)^[ \t]*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|\w+)\s*([^;]*);`)
+
+type tableSchema struct {
+	name string
+	// body is the statement text after the table name, starting at the column list
+	body string
+}
+
+func (t tableSchema) createStmt(keyspace string) string {
+	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" %s`, keyspace, t.name, t.body)
+}
+
+// parseCreateTableStatements extracts CREATE TABLE statements from a CQL script and ignores everything else.
+// Table names are returned without a keyspace so the caller decides where tables are created.
+func parseCreateTableStatements(cql string) ([]tableSchema, error) {
+	var tables []tableSchema
+	for _, m := range createTableRe.FindAllStringSubmatch(cql, -1) {
+		name := strings.Trim(m[1], `"`)
+		if !strings.HasPrefix(m[1], `"`) {
+			// unquoted CQL identifiers are case-insensitive and stored in lowercase
+			name = strings.ToLower(name)
+		}
+		tables = append(tables, tableSchema{name: name, body: strings.TrimSpace(m[2])})
+	}
+	if len(tables) == 0 {
+		return nil, errors.New("no CREATE TABLE statements found in schema")
+	}
+	return tables, nil
+}
+
+// xconfSchemaTables parses the embedded schema once; callers must not modify the returned slice.
+var xconfSchemaTables = sync.OnceValues(func() ([]tableSchema, error) {
+	return parseCreateTableStatements(xconfSchemaCql)
+})
 
 func (c *CassandraClient) SetUp() error {
 	if !c.testOnly {
@@ -37,28 +82,17 @@ func (c *CassandraClient) SetUp() error {
 		return err
 	}
 
+	tables, err := xconfSchemaTables()
+	if err != nil {
+		fmt.Println(err.Error())
+		return err
+	}
+
 	c.ConcurrentQueries <- true
 	defer func() { <-c.ConcurrentQueries }()
 
-	// Ensure all expected test tables exist.
-	for _, t := range AllTables {
-		var stmt string
-		switch t {
-		case TABLE_TENANTS:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (id text, name text, updated timestamp, PRIMARY KEY (id))`, c.Keyspace, t)
-		case TABLE_CHANGE_EVENTS:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (key bigint, key2 timeuuid, value blob, PRIMARY KEY (key, key2))`, c.Keyspace, t)
-		case TABLE_LOGS:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (key text, column1 text, value blob, PRIMARY KEY (key, column1))`, c.Keyspace, t)
-		case TABLE_GENERIC_NS_LIST, TABLE_CONFIG_CHANGE_LOGS:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (tenant_id text, shard_id int, key text, key2 text, value blob, updated timestamp, PRIMARY KEY ((tenant_id, shard_id), key, key2))`, c.Keyspace, t)
-		case TABLE_LOCKS:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (tenant_id text, shard_id int, name text, locked_by text, locked_at timestamp, expires_at timestamp, PRIMARY KEY ((tenant_id, shard_id), name))`, c.Keyspace, t)
-		case PenetrationDataTable, PenetrationMetricsTable:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (tenant_id text, estb_mac text, ecm_mac text, serial_number text, partner text, model text, fw_filename text, fw_version text, fw_reported_version text, fw_additional_version_info text, fw_applied_rule text, rfc_applied_rules text, rfc_features text, rfc_ts timestamp, fw_ts timestamp, time_zone text, rfc_account_hash text, rfc_account_id text, rfc_account_mgmt text, titan_account_id text, rfc_partner text, titan_partner text, rfc_model text, rfc_fw_reported_version text, rfc_env text, rfc_application_type text, rfc_experience text, rfc_time_zone text, precook_rfc_rules text, rfc_configsethash text, precook_configsethash text, precook_rfc_features text, rfc_post_proc text, rfc_query_params text, rfc_tags text, rfc_estb_ip text, client_cert_expiry text, recovery_cert_expiry text, PRIMARY KEY (estb_mac))`, c.Keyspace, t)
-		default:
-			stmt = fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s"."%s" (tenant_id text, shard_id int, key text, value blob, updated timestamp, PRIMARY KEY ((tenant_id, shard_id), key))`, c.Keyspace, t)
-		}
+	for _, t := range tables {
+		stmt := t.createStmt(c.Keyspace)
 		if err := c.execSchemaStmtWithRetry(stmt); err != nil {
 			fmt.Printf("error at stmt=%v: %v\n", stmt, err)
 			return err
@@ -90,8 +124,13 @@ func (c *CassandraClient) TearDown() error {
 }
 
 func (c *CassandraClient) truncateTestTables() error {
-	for _, tableName := range AllTables {
-		stmt := fmt.Sprintf(`TRUNCATE "%s"`, tableName)
+	tables, err := xconfSchemaTables()
+	if err != nil {
+		return err
+	}
+
+	for _, t := range tables {
+		stmt := fmt.Sprintf(`TRUNCATE "%s"."%s"`, c.Keyspace, t.name)
 		if err := c.execSchemaStmtWithRetry(stmt); err != nil {
 			// Best-effort truncate for tests: transient replica issues should not fail test setup.
 			fmt.Printf("warn at stmt=%v: %v\n", stmt, err)

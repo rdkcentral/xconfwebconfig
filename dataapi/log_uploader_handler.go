@@ -55,7 +55,11 @@ func GetLogUploaderTelemetryProfilesHandler(w http.ResponseWriter, r *http.Reque
 
 	contextMap, _ := GetContextMapAndSettingTypes(r)
 	fields[common.ESTB_MAC_ADDRESS] = contextMap[common.ESTB_MAC_ADDRESS]
-	coastTags, _ := AddLogUploaderContext(Ws, r, contextMap, false, fields)
+	coastTags, err := AddLogUploaderContext(Ws, r, contextMap, false, fields)
+	if err != nil {
+		xhttp.Error(w, http.StatusInternalServerError, err)
+		return
+	}
 	xconfTags := AddGroupServiceFTContext(Ws, common.ESTB_MAC_ADDRESS, contextMap, true, fields)
 	CompareTaggingSources(contextMap, coastTags, xconfTags, fields)
 	evaluationResult, err := GetTelemetryTwoProfileResponeDicts(contextMap, fields)
@@ -118,7 +122,11 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 
 	contextMap, settingTypes := GetContextMapAndSettingTypes(r)
 	fields[common.ESTB_MAC_ADDRESS] = contextMap[common.ESTB_MAC_ADDRESS]
-	coastTags, _ := AddLogUploaderContext(Ws, r, contextMap, true, fields)
+	coastTags, err := AddLogUploaderContext(Ws, r, contextMap, true, fields)
+	if err != nil {
+		xhttp.Error(w, http.StatusInternalServerError, err)
+		return
+	}
 	xconfTags := AddGroupServiceFTContext(Ws, common.ESTB_MAC_ADDRESS, contextMap, false, fields)
 	CompareTaggingSources(contextMap, coastTags, xconfTags, fields)
 	checkNow, err := strconv.ParseBool(contextMap[common.CHECK_NOW])
