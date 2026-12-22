@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/rdkcentral/xconfwebconfig/common"
 	dcmlogupload "github.com/rdkcentral/xconfwebconfig/dataapi/dcm/logupload"
@@ -112,15 +113,28 @@ func GetContextMapAndSettingTypes(r *http.Request) (map[string]string, []string)
 
 func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2Settings bool) {
 	// ==== log pre-processing ====
-	var fields log.Fields
-	if xw, ok := w.(*xhttp.XResponseWriter); ok {
+	fields := log.Fields{}
+	responseFields := log.Fields{}
+	contextMap, settingTypes := GetContextMapAndSettingTypes(r)
+	xw, ok := w.(*xhttp.XResponseWriter)
+	if ok {
 		fields = xw.Audit()
-	} else {
+	}
+	defer func() {
+		status := http.StatusInternalServerError
+		if ok && xw.Status() != 0 {
+			status = xw.Status()
+		}
+		if len(settingTypes) > 0 {
+			fields[common.SETTING_TYPE] = strings.Join(settingTypes, ",")
+		}
+		logSettingsRequest(contextMap, fields, responseFields, status)
+	}()
+	if !ok {
 		xhttp.Error(w, http.StatusInternalServerError, common.NotOK)
 		return
 	}
 
-	contextMap, settingTypes := GetContextMapAndSettingTypes(r)
 	fields[common.ESTB_MAC_ADDRESS] = contextMap[common.ESTB_MAC_ADDRESS]
 	coastTags, err := AddLogUploaderContext(Ws, r, contextMap, true, fields)
 	if err != nil {
@@ -215,8 +229,41 @@ func GetLogUploaderSettings(w http.ResponseWriter, r *http.Request, isTelemetry2
 			}
 			LogResultSettings(contextMap[common.TENANT_ID], result, telemetryRule, settingRules, fields)
 			settingsResponse := logupload.CreateSettingsResponseObject(result)
+			responseFields["GroupName"] = settingsResponse.GroupName
+			responseFields["CheckOnReboot"] = settingsResponse.CheckOnReboot
+			responseFields["TimeZoneMode"] = settingsResponse.TimeZoneMode
+			responseFields["LogUploadSchedule"] = settingsResponse.LusScheduleCron
+			responseFields["LogUploadDuration"] = settingsResponse.LusScheduleDurationMinutes
+			telemetryProfilesCount := 0
+			if settingsResponse.TelemetryProfile != nil {
+				telemetryProfilesCount = len(settingsResponse.TelemetryProfile.TelemetryProfile)
+			}
+			responseFields["TelemetryProfilesCount"] = telemetryProfilesCount
 			response, _ := util.JSONMarshal(settingsResponse)
 			xhttp.WriteXconfResponse(w, 200, response)
 		}
 	}
+}
+
+func logSettingsRequest(context map[string]string, fields, responseFields log.Fields, status int) {
+	eventFields := log.Fields{}
+	// Client-supplied params must never override server-generated fields
+	for key, value := range context {
+		if value != "" {
+			eventFields[key] = value
+		}
+	}
+	common.UpdateLogFields(eventFields, fields)
+	if status < http.StatusBadRequest {
+		common.UpdateLogFields(eventFields, responseFields)
+	}
+	eventFields["status"] = status
+	for _, key := range []string{"logUploadRule", "vodRule"} {
+		if rule, ok := fields[key]; ok {
+			eventFields[key] = rule
+		} else {
+			delete(eventFields, key)
+		}
+	}
+	log.WithFields(common.FilterLogFields(eventFields)).Info("DCMSettings")
 }
